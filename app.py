@@ -9,6 +9,9 @@ import httpx
 import ollama
 import streamlit as st
 
+import demo_prompts as demo
+from guided_demo import prefill_chat, render_followups, render_guide, render_inline_goals, set_flag
+
 from agent import (
     MOCK_SCENARIOS, PDF_MIRROR_URL, PDF_PATH, PDF_TITLE, PDF_URL, Mode, configured_inference, configured_mode,
     configured_tool_architecture, is_model_available, read_verified_pdf, run_turn,
@@ -25,10 +28,10 @@ ICON = str(ASSETS / "nutriagent.png")
 RECENT_DETAILS = 3
 CHAT_KEY = "nutriagent_chat"
 EXAMPLES = (
-    ("음식 영양소 계산하기", ":material/restaurant:", "김치찌개 200g과 쌀밥 150g을 먹었어."),
-    ("오늘 목표에 맞춰 추천받기", ":material/track_changes:", "오늘 남은 영양 목표에 맞춰 저녁을 추천해 줘."),
-    ("음식과 중량 바꾸기 (이전 식단 필요)", ":material/swap_horiz:", "닭가슴살 대신 두부 150g으로 바꿔 줘."),
-    ("영양 가이드 검색하기", ":material/menu_book:", "영양 가이드에서 통곡물에 대해 찾아 줘."),
+    ("음식 영양소 계산하기", ":material/restaurant:", demo.CALCULATE),
+    ("오늘 목표에 맞춰 추천받기", ":material/track_changes:", demo.RECOMMEND),
+    ("음식과 중량 바꾸기 (이전 식단 필요)", ":material/swap_horiz:", demo.SWAP),
+    ("영양 가이드 검색하기", ":material/menu_book:", demo.GUIDE),
 )
 
 
@@ -60,6 +63,8 @@ def render_record_action(reply, turn_id, records, today, *, summary=None):
             label, tone = "계산 완료 · 미기록", "pending"
         elif saved.meal is None:
             label, tone = "기록 취소됨", "neutral"
+        elif saved.day != today:
+            label, tone = "이전 날짜의 섭취 기록", "neutral"
         elif saved.meal != reply.meal:
             label, tone = "기록 수정됨", "ready"
         else:
@@ -151,9 +156,8 @@ def edit_today_record(records, active_ids, today):
                 else:
                     records[turn_id] = IntakeRecord(today, updated)
                     st.rerun()
-        if st.button("선택한 기록 철회", key=f"withdraw-{turn_id}"):
-            records[turn_id] = IntakeRecord(today, None)
-            st.rerun()
+        st.button("선택한 기록 철회", key=f"withdraw-{turn_id}",
+                  on_click=records.__setitem__, args=(turn_id, IntakeRecord(today, None)))
 
 
 @st.cache_data(show_spinner=False)
@@ -166,7 +170,17 @@ def pdf_integrity(path, stamp):
     return "SHA-256 일치"
 
 
-def render_system(mode, model):
+def get_pdf_status():
+    try:
+        stat = PDF_PATH.stat()
+    except FileNotFoundError:
+        return "파일 없음"
+    except OSError:
+        return "파일을 읽을 수 없음"
+    return pdf_integrity(PDF_PATH, (stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
+
+
+def render_system(mode, model, pdf_status):
     with st.expander("시스템 정보"):
         st.write(f"실행 모드 · {mode}")
         st.caption(f"설정 모델 · {model}")
@@ -184,14 +198,6 @@ def render_system(mode, model):
             checked_model, connection, installation = st.session_state.get("model_status", (model, "확인 전", "확인 전"))
             st.write(f"Ollama 연결 · {connection if checked_model == model else '확인 전'}")
             st.write(f"모델 설치 · {installation if checked_model == model else '확인 전'}")
-        try:
-            stat = PDF_PATH.stat()
-        except FileNotFoundError:
-            pdf_status = "파일 없음"
-        except OSError:
-            pdf_status = "파일을 읽을 수 없음"
-        else:
-            pdf_status = pdf_integrity(PDF_PATH, (stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
         st.write(f"영양 가이드 PDF · {pdf_status}")
         st.caption(f"[검증된 PDF 미러에서 내려받기]({PDF_MIRROR_URL})")
         st.caption(f"USDA {len(FOODS)}종 · K-FIND {len(K_FIND_FOODS)}종")
@@ -204,10 +210,6 @@ def render_system(mode, model):
     if mode == Mode.MOCK:
         with st.expander("MOCK 예시 문장"):
             st.code("\n".join(MOCK_SCENARIOS), language="text")
-
-
-def prefill_chat(prompt):
-    st.session_state[CHAT_KEY] = prompt
 
 
 def render_examples():
@@ -245,6 +247,7 @@ for turn_id, record in records.items():
 totals = confirmed_totals(records.values(), today)
 active_ids = [index for index, record in records.items() if record.day == today and record.meal is not None]
 
+pdf_status = get_pdf_status()
 with st.sidebar:
     st.markdown("**NutriAgent**")
     render_status("MOCK · 모의 응답" if mode == Mode.MOCK else "OLLAMA · 실모델 요청")
@@ -262,7 +265,7 @@ with st.sidebar:
     if active_ids:
         edit_today_record(records, active_ids, today)
     history_selector = st.container()
-    render_system(mode, settings.model)
+    render_system(mode, settings.model, pdf_status)
 
 # The root-level chat input remains fixed at the bottom in Streamlit.
 prompt = st.chat_input("음식, 영양 목표 또는 식단에 대해 물어보세요", key=CHAT_KEY, width=1120)
@@ -273,6 +276,7 @@ with st.container(horizontal_alignment="center"):
             st.title("NutriAgent", anchor=False)
             st.markdown("하루 영양 목표를 달성하도록 돕는 AI 식단 관리 Agent")
             st.caption(f"실행 모드: {mode_label(mode, settings.model)}")
+        st.caption("예시 버튼은 채팅 입력창을 채웁니다. Enter 또는 전송 버튼을 눌러 실행하세요.")
         if prompt:
             previous = next((reply.meal for _, reply in reversed(turns) if reply.meal), None)
             recent = turns[-5:] if turns and turns[-1][1].needs_clarification else turns[-1:]
@@ -284,10 +288,15 @@ with st.container(horizontal_alignment="center"):
             history.append({"role": "user", "content": prompt})
             with st.spinner("요청을 해석하는 중…"):
                 reply = run_turn(history, previous, mode=mode, goals=goals, today_totals=totals,
-                                 settings=settings, architecture=architecture)
+                                 settings=settings, architecture=architecture, pdf_path=PDF_PATH)
             turns.append((prompt, reply))
 
         if not turns:
+            if st.session_state.get("demo_active"):
+                render_guide(turns, records, active_ids, goals, mode, pdf_status, PDF_MIRROR_URL)
+            else:
+                st.write("처음 사용하시나요? 음식 기록부터 식단 추천까지 순서대로 체험해 보세요.")
+                st.button("단계별 체험 시작하기", key="demo-start", on_click=set_flag, args=("demo_active", True))
             render_examples()
         summary_count = max(0, len(turns) - RECENT_DETAILS)
         selected_turn = None
@@ -307,3 +316,12 @@ with st.container(horizontal_alignment="center"):
             with st.chat_message("assistant", avatar=ICON):
                 render_reply(reply, turn_id, goals, records, today,
                              detailed=turn_id >= summary_count or turn_id == selected_turn)
+
+        if turns:
+            guide_active = st.session_state.get("demo_active")
+            step = (render_guide(turns, records, active_ids, goals, mode, pdf_status, PDF_MIRROR_URL)
+                    if guide_active else None)
+            render_followups(turns, records, active_ids, goals, mode, pdf_status, PDF_MIRROR_URL, guide_step=step)
+            if not guide_active:
+                st.button("단계별 체험 시작하기", key="demo-resume", on_click=set_flag, args=("demo_active", True))
+        render_inline_goals()

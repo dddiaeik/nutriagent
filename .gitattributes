@@ -1,1 +1,3 @@
 evaluation/datasets/*.json text eol=lf
+
+submission/*.cmd text eol=crlf

@@ -1,0 +1,10 @@
+"""Shared chat examples. MOCK maps these prompts to its existing tools."""
+
+CALCULATE = "김치찌개 200g과 쌀밥 150g을 먹었어."
+ADD_FOOD = "닭가슴살 2인분과 흰쌀밥 100g을 계산해 줘"
+RECOMMEND = "오늘 남은 영양 목표에 맞춰 저녁을 추천해 줘."
+SWAP = "닭가슴살 대신 두부 150g으로 바꿔 줘."
+GUIDE = "영양 가이드에서 통곡물에 대해 찾아 줘."
+OTHER_GUIDE = "영양 가이드에서 단백질에 대해 찾아 줘."
+CLARIFY = "두부를 조금 먹었어"
+CORRECT_AMOUNT = "두부 150g의 영양소를 계산해 줘."

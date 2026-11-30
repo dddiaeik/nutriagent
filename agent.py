@@ -14,6 +14,8 @@ import httpx
 import ollama
 import pymupdf
 
+import demo_prompts as demo
+
 from nutrition import DATA, NUTRIENTS, InputError, Meal, calculate, find_food, replace_food
 from nutrigap import Candidate, GoalImpact, evaluate_meal, rank_candidates
 
@@ -216,7 +218,7 @@ MOCK_SCENARIOS = {
         {"food": "김치찌개", "quantity": 200, "unit": "g"},
         {"food": "쌀밥", "quantity": 150, "unit": "g"},
     ]}),
-    "닭가슴살 2인분과 흰쌀밥 100g을 계산해 줘": ("calculate_meal", {"items": [
+    demo.ADD_FOOD: ("calculate_meal", {"items": [
         {"food": "닭가슴살", "quantity": 2, "unit": "serving"},
         {"food": "흰쌀밥", "quantity": 100, "unit": "g"},
     ]}),
@@ -230,17 +232,19 @@ MOCK_SCENARIOS = {
         "old_food": "닭가슴살", "new_food": "두부", "quantity": 150, "unit": "g",
     }),
     "두부 영양소를 조회해 줘": ("find_food", {"name": "두부"}),
-    "두부를 조금 먹었어": ("ask_clarification", {"missing": "quantity"}),
+    demo.CLARIFY: ("ask_clarification", {"missing": "quantity"}),
     "미등록디저트 100g을 계산해 줘": ("calculate_meal", {"items": [
         {"food": "미등록디저트", "quantity": 100, "unit": "g"},
     ]}),
     "영양 가이드에서 whole grains를 검색해 줘": ("search_guidelines", {"query": "whole grains"}),
-    "영양 가이드에서 통곡물에 대해 찾아 줘.": ("search_guidelines", {"query": "통곡물"}),
+    demo.GUIDE: ("search_guidelines", {"query": "통곡물"}),
+    demo.OTHER_GUIDE: ("search_guidelines", {"query": "단백질"}),
+    demo.CORRECT_AMOUNT: ("calculate_meal", {"items": [{"food": "두부", "quantity": 150, "unit": "g"}]}),
 }
 MOCK_SCENARIOS.update({
-    "김치찌개 200g과 쌀밥 150g을 먹었어.": MOCK_SCENARIOS["김치찌개 200g과 쌀밥 150g을 계산해 줘"],
-    "오늘 남은 영양 목표에 맞춰 저녁을 추천해 줘.": MOCK_SCENARIOS["오늘 목표에 맞춰 저녁을 추천해 줘"],
-    "닭가슴살 대신 두부 150g으로 바꿔 줘.": MOCK_SCENARIOS["닭가슴살 대신 두부 150g"],
+    demo.CALCULATE: MOCK_SCENARIOS["김치찌개 200g과 쌀밥 150g을 계산해 줘"],
+    demo.RECOMMEND: MOCK_SCENARIOS["오늘 목표에 맞춰 저녁을 추천해 줘"],
+    demo.SWAP: MOCK_SCENARIOS["닭가슴살 대신 두부 150g"],
 })
 
 

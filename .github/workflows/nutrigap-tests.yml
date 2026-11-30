@@ -7,6 +7,7 @@ on:
       - feature/qwen35-agent-optimization-v1
       - feature/nutriagent-ui-branding-v1
       - experiment/tool-architecture-ab-v1
+      - feature/guided-demo-ux-v1
   pull_request:
     branches:
       - main
@@ -14,6 +15,7 @@ on:
       - feature/nutrigap-kfind-v1
       - feature/qwen35-agent-optimization-v1
       - feature/nutriagent-ui-branding-v1
+      - experiment/tool-architecture-ab-v1
 
 permissions:
   contents: read
@@ -38,7 +40,7 @@ jobs:
       - name: Check dependencies
         run: python -m pip check
       - name: Compile Python
-        run: python -m compileall -q app.py ui.py agent.py nutrition.py nutrigap.py kfind_catalog.py evaluation scripts tests
+        run: python -m compileall -q app.py ui.py agent.py demo_prompts.py guided_demo.py nutrition.py nutrigap.py kfind_catalog.py evaluation scripts tests
       - name: Run offline regression tests
         env:
           NUTRIAGENT_MODE: MOCK
