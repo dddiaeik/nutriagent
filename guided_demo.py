@@ -88,7 +88,7 @@ def pdf_notice(status, mirror):
     st.link_button("검증된 PDF 다운로드", mirror)
 
 
-def render_guide(turns, active_ids, goals, mode, pdf_status, mirror):
+def render_guide(turns, records, active_ids, goals, mode, pdf_status, mirror):
     done = progress(turns, active_ids, goals)
     skipped = st.session_state.get("demo_skip_pdf") and pdf_status != "SHA-256 일치" and not done[5]
     outstanding = next((index for index, value in enumerate(done) if not value and not (index == 5 and skipped)), None)
@@ -100,7 +100,12 @@ def render_guide(turns, active_ids, goals, mode, pdf_status, mirror):
         if outstanding == 0:
             prompt_button("시연 음식 계산하기", demo.CALCULATE, mode, "guided-calculate")
         elif outstanding == 1:
-            st.info("계산 결과 아래의 **오늘 섭취 기록에 추가** 버튼으로 기록을 확정하세요.")
+            if any(reply.kind == "intake" and reply.meal and index not in records
+                   for index, (_, reply) in enumerate(turns)):
+                st.info("계산 결과 아래의 **오늘 섭취 기록에 추가** 버튼으로 기록을 확정하세요.")
+            else:
+                st.info("오늘 유효한 기록이 없습니다. 음식을 다시 계산하고 새 결과에서 기록을 확정하세요.")
+                prompt_button("시연 음식 계산하기", demo.CALCULATE, mode, "guided-recalculate")
         elif outstanding == 2:
             st.caption("열량 820 kcal와 단백질 60 g은 기능 체험용이며 하루 권장 섭취량이 아닙니다.")
             st.button("시연용 영양 목표 적용하기", on_click=apply_demo_goals)
@@ -125,7 +130,7 @@ def render_guide(turns, active_ids, goals, mode, pdf_status, mirror):
     return outstanding
 
 
-def render_followups(turns, records, goals, mode, pdf_status, mirror, guide_step=None):
+def render_followups(turns, records, active_ids, goals, mode, pdf_status, mirror, guide_step=None):
     turn_id = len(turns) - 1
     question, reply = turns[turn_id]
     st.markdown("**다음으로 무엇을 하시겠어요?**")
@@ -133,8 +138,10 @@ def render_followups(turns, records, goals, mode, pdf_status, mirror, guide_step
         saved = records.get(turn_id)
         if not saved:
             st.caption("오늘의 누적값에 반영하려면 위의 **오늘 섭취 기록에 추가** 버튼으로 확정하세요.")
-        elif saved.meal:
+        elif turn_id in active_ids:
             st.caption("섭취 기록이 완료되었습니다. 오늘의 영양 목표를 설정하면 부족한 영양소에 맞춰 다음 식사를 추천받을 수 있습니다.")
+        else:
+            st.caption("이 계산은 오늘 섭취 기록에 포함되지 않습니다. 기록하려면 음식을 다시 계산하세요.")
     if reply.previous_meal and reply.meal:
         st.caption("위 대체 전후의 영양소 변화와 목표 영향을 확인하세요. 대체 결과는 확정 섭취 기록에 반영되지 않았습니다.")
     if reply.candidates:
@@ -150,7 +157,7 @@ def render_followups(turns, records, goals, mode, pdf_status, mirror, guide_step
     if reply.hits:
         prompt_button("다른 영양 가이드 키워드 검색", demo.OTHER_GUIDE, mode, "next-other-pdf")
         if st.session_state.get("demo_active"):
-            if all(progress(turns, records, goals)):
+            if all(progress(turns, active_ids, goals)):
                 st.button("단계별 체험 완료", on_click=stop_guide)
             elif guide_step != 6:
                 prompt_button("모호한 중량 입력 체험하기", demo.CLARIFY, mode, "next-clarify")

@@ -63,6 +63,8 @@ def render_record_action(reply, turn_id, records, today, *, summary=None):
             label, tone = "계산 완료 · 미기록", "pending"
         elif saved.meal is None:
             label, tone = "기록 취소됨", "neutral"
+        elif saved.day != today:
+            label, tone = "이전 날짜의 섭취 기록", "neutral"
         elif saved.meal != reply.meal:
             label, tone = "기록 수정됨", "ready"
         else:
@@ -154,9 +156,8 @@ def edit_today_record(records, active_ids, today):
                 else:
                     records[turn_id] = IntakeRecord(today, updated)
                     st.rerun()
-        if st.button("선택한 기록 철회", key=f"withdraw-{turn_id}"):
-            records[turn_id] = IntakeRecord(today, None)
-            st.rerun()
+        st.button("선택한 기록 철회", key=f"withdraw-{turn_id}",
+                  on_click=records.__setitem__, args=(turn_id, IntakeRecord(today, None)))
 
 
 @st.cache_data(show_spinner=False)
@@ -275,6 +276,7 @@ with st.container(horizontal_alignment="center"):
             st.title("NutriAgent", anchor=False)
             st.markdown("하루 영양 목표를 달성하도록 돕는 AI 식단 관리 Agent")
             st.caption(f"실행 모드: {mode_label(mode, settings.model)}")
+        st.caption("예시 버튼은 채팅 입력창을 채웁니다. Enter 또는 전송 버튼을 눌러 실행하세요.")
         if prompt:
             previous = next((reply.meal for _, reply in reversed(turns) if reply.meal), None)
             recent = turns[-5:] if turns and turns[-1][1].needs_clarification else turns[-1:]
@@ -291,7 +293,7 @@ with st.container(horizontal_alignment="center"):
 
         if not turns:
             if st.session_state.get("demo_active"):
-                render_guide(turns, active_ids, goals, mode, pdf_status, PDF_MIRROR_URL)
+                render_guide(turns, records, active_ids, goals, mode, pdf_status, PDF_MIRROR_URL)
             else:
                 st.write("처음 사용하시나요? 음식 기록부터 식단 추천까지 순서대로 체험해 보세요.")
                 st.button("단계별 체험 시작하기", key="demo-start", on_click=set_flag, args=("demo_active", True))
@@ -317,8 +319,9 @@ with st.container(horizontal_alignment="center"):
 
         if turns:
             guide_active = st.session_state.get("demo_active")
-            step = render_guide(turns, active_ids, goals, mode, pdf_status, PDF_MIRROR_URL) if guide_active else None
-            render_followups(turns, records, goals, mode, pdf_status, PDF_MIRROR_URL, guide_step=step)
+            step = (render_guide(turns, records, active_ids, goals, mode, pdf_status, PDF_MIRROR_URL)
+                    if guide_active else None)
+            render_followups(turns, records, active_ids, goals, mode, pdf_status, PDF_MIRROR_URL, guide_step=step)
             if not guide_active:
                 st.button("단계별 체험 시작하기", key="demo-resume", on_click=set_flag, args=("demo_active", True))
         render_inline_goals()

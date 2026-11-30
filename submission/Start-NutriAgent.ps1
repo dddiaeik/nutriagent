@@ -1,4 +1,7 @@
-param([ValidateSet('Install','MOCK','Qwen3','Qwen35')][string]$Mode = 'MOCK')
+param(
+    [ValidateSet('Install','MOCK','Qwen3','Qwen35')][string]$Mode = 'MOCK',
+    [string]$PythonExe
+)
 
 $ErrorActionPreference = 'Stop'
 $source = Join-Path $PSScriptRoot 'source'
@@ -7,31 +10,85 @@ $venv = Join-Path $source '.venv'
 $python = Join-Path $venv $(if ($windows) { 'Scripts/python.exe' } else { 'bin/python' })
 $requirements = Join-Path $source 'requirements.txt'
 $marker = Join-Path $venv '.nutriagent-requirements'
+$locationMarker = Join-Path $venv '.nutriagent-location'
+
+function Test-PythonVersion([string]$Exe, [string[]]$Prefix = @()) {
+    try {
+        $version = & $Exe @Prefix -c 'import sys; print(sys.version.split()[0])' 2>$null
+        return ($LASTEXITCODE -eq 0 -and ($version | Select-Object -Last 1) -eq '3.11.9')
+    } catch {
+        return $false
+    }
+}
+
+function Find-BasePython {
+    if ($PythonExe) {
+        $exe = (Resolve-Path -LiteralPath $PythonExe).ProviderPath
+        if (!(Test-PythonVersion $exe)) { throw 'The supplied -PythonExe must point to Python 3.11.9.' }
+        return @{ Exe = $exe; Prefix = @() }
+    }
+
+    $launcher = if ($windows) { 'py.exe' } else { 'py' }
+    foreach ($command in Get-Command $launcher -CommandType Application -All -ErrorAction SilentlyContinue) {
+        if (Test-PythonVersion $command.Source @('-3.11')) {
+            return @{ Exe = $command.Source; Prefix = @('-3.11') }
+        }
+    }
+
+    $candidates = @()
+    if ($windows) {
+        foreach ($key in @('HKCU:\Software\Python\PythonCore\3.11\InstallPath',
+                           'HKLM:\Software\Python\PythonCore\3.11\InstallPath',
+                           'HKLM:\Software\WOW6432Node\Python\PythonCore\3.11\InstallPath')) {
+            if (!(Test-Path -LiteralPath $key)) { continue }
+            $entry = Get-Item -LiteralPath $key
+            $registeredExe = $entry.GetValue('ExecutablePath')
+            $registeredDir = $entry.GetValue('')
+            if ($registeredExe) { $candidates += [string]$registeredExe }
+            if ($registeredDir) { $candidates += (Join-Path $registeredDir 'python.exe') }
+        }
+        if ($env:LOCALAPPDATA) { $candidates += (Join-Path $env:LOCALAPPDATA 'Programs\Python\Python311\python.exe') }
+        foreach ($folder in @($env:ProgramW6432, $env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+            if ($folder) { $candidates += (Join-Path $folder 'Python311\python.exe') }
+        }
+        $pyenvRoots = @($env:PYENV, $env:PYENV_ROOT, $env:PYENV_HOME)
+        if ($env:USERPROFILE) { $pyenvRoots += (Join-Path $env:USERPROFILE '.pyenv\pyenv-win') }
+        foreach ($folder in $pyenvRoots) {
+            if ($folder) { $candidates += (Join-Path $folder 'versions\3.11.9\python.exe') }
+        }
+    }
+    $names = if ($windows) { @('python.exe', 'python3.11.exe', 'python3.exe') } else { @('python3.11', 'python', 'python3') }
+    $candidates += @(Get-Command $names -CommandType Application -All -ErrorAction SilentlyContinue |
+        ForEach-Object { $_.Source })
+    foreach ($candidate in ($candidates | Select-Object -Unique)) {
+        if ($candidate -and $candidate -notlike '*\Microsoft\WindowsApps\*' -and
+            (Test-Path -LiteralPath $candidate -PathType Leaf) -and (Test-PythonVersion $candidate)) {
+            return @{ Exe = $candidate; Prefix = @() }
+        }
+    }
+    throw 'Python 3.11.9 was not found. If already installed, supply its full path with -PythonExe. Otherwise install it from python.org.'
+}
 
 try {
-    if (!(Test-Path -LiteralPath $requirements)) {
+    if (!(Test-Path -LiteralPath $requirements -PathType Leaf) -or
+        !(Test-Path -LiteralPath (Join-Path $source 'app.py') -PathType Leaf)) {
         throw 'Extract the entire ZIP and keep the launcher beside its source folder.'
     }
-    if (!(Test-Path -LiteralPath $python)) {
-        $basePython = $null
-        foreach ($name in @('py','python3.11','python','python3')) {
-            $command = Get-Command $name -CommandType Application -ErrorAction SilentlyContinue
-            if (!$command) { continue }
-            $flags = @()
-            if ($name -eq 'py') { $flags = @('-3.11') }
-            $version = & $command.Source @flags --version 2>$null
-            if ($LASTEXITCODE -eq 0 -and "$version" -eq 'Python 3.11.9') {
-                $basePython = $command.Source
-                break
-            }
-        }
-        if (!$basePython) { throw 'Python 3.11.9 was not found. Install it from python.org and reopen the launcher.' }
-        & $basePython @flags -m venv $venv
+    if ((Test-Path -LiteralPath $locationMarker -PathType Leaf) -and
+        (Get-Content -LiteralPath $locationMarker -Raw).TrimEnd("`r", "`n") -ne $source) {
+        throw 'This virtual environment was created in a different folder. Rename source/.venv and rerun the installer.'
+    }
+    if (!(Test-Path -LiteralPath $python -PathType Leaf)) {
+        $base = Find-BasePython
+        $prefix = $base.Prefix
+        & $base.Exe @prefix -m venv $venv
         if ($LASTEXITCODE -ne 0) { throw 'Virtual environment creation failed. Use an extracted folder you can write to.' }
     }
-    $version = & $python --version
-    if ($LASTEXITCODE -ne 0 -or "$version" -ne 'Python 3.11.9') {
+    if (!(Test-PythonVersion $python)) {
         throw 'The existing source/.venv needs Python 3.11.9. Rename that folder and retry.'
+    }
+    if (!(Test-Path -LiteralPath $locationMarker -PathType Leaf)) {
+        Set-Content -LiteralPath $locationMarker -Value $source -Encoding UTF8
     }
     $digest = (Get-FileHash -LiteralPath $requirements -Algorithm SHA256).Hash
     $installedDigest = if (Test-Path -LiteralPath $marker) { (Get-Content -LiteralPath $marker -Raw).Trim() }
@@ -49,7 +106,7 @@ try {
 
     $env:NUTRIAGENT_MODE = 'MOCK'
     $env:NUTRIAGENT_MODEL = 'qwen3:8b'
-    $env:NUTRIAGENT_TOOL_ARCHITECTURE = 'LEGACY'
+    $env:NUTRIAGENT_TOOL_ARCHITECTURE = 'SPLIT'
     if ($Mode -ne 'MOCK') {
         $ollama = Get-Command ollama -CommandType Application -ErrorAction SilentlyContinue
         if (!$ollama) { throw 'Ollama was not found. Install or open Ollama, or use Start-MOCK.cmd.' }
