@@ -234,3 +234,5 @@ __marimo__/
 /.ollama/
 *.gguf
 *.safetensors
+
+/submission-output/
